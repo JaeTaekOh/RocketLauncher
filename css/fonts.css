@@ -1,3 +1,6 @@
+/* Pretendard Variable (OFL) is in pretendard.css, loaded from the same folder. */
+@import url("pretendard.css");
+
 /* Rocket Launcher — self-hosted fonts. Geist + Gothic A1; Thai uses IBM Plex Sans Thai. */
 @font-face {
   font-family: Geist;

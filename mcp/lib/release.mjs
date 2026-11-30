@@ -4,7 +4,7 @@
 import { localizeRow } from './release-rows-i18n.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ROOT, Analyzer, Detect, Gen, Flow } from './runtime.mjs';
+import { ROOT, Analyzer, Detect, Gen, Flow, Gfx } from './runtime.mjs';
 import { rx, RECRUIT } from './release-i18n.mjs';
 
 const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
@@ -368,6 +368,17 @@ export function requirements(st, L, opts = {}) {
       { _v: { c: A.prepared.countries, file: A.prepared.countriesFile }, store: STORE.play, rule: 'Availability is set per track in Play Console.', source: 'https://support.google.com/googleplay/android-developer/answer/7550024' });
     if (stage('play') !== 'live') add('play.closed_testing_personal', 'info', 'Applies to new personal developer accounts only.', 'Track it with rocketlauncher_closed_test.');
     if (A.sdk.location || A.sdk.contacts) add('play.contacts_location_policy_2027', 'check', `The app uses ${[A.sdk.location && 'location', A.sdk.contacts && 'contacts'].filter(Boolean).join(' and ')}.`, 'Re-check the permission declarations against the updated policy before 2027-01-27.');
+
+    /* Play phone screenshots: official format rules (confirmed 2026-11-30, answer/9866151) */
+    {
+      const shots = (A.screenshots || []).filter(s => s && (s.dataUrl || s.bytes));
+      const total = A.screenshotsTotal != null ? A.screenshotsTotal : shots.length;
+      const report = (Gfx && Gfx.playPhoneScreenshotIssues) ? Gfx.playPhoneScreenshotIssues(shots, { total, checkMin: true }) : { ok: true, issues: [] };
+      const blocks = (report.issues || []).filter(i => i.severity === 'block');
+      if (blocks.length) add('play.phone_screenshots', 'block', blocks.map(i => i.detail).join(' '), 'Replace them with JPEG or 24-bit PNG (no alpha), each side 320–3840 px, long side at most 2.3× the short side, 2 to 8 phone screenshots (recommended 1080×1920).', { files: blocks.map(i => i.path).filter(Boolean), _v: { detail: blocks.map(i => i.detail).join(' ') } });
+      else if (!shots.length) add('play.phone_screenshots', 'info', 'No phone screenshots were found in the project.', 'Play requires 2 to 8 phone screenshots. rocketlauncher_preview_graphics can make 1080×1920 24-bit PNG frames from the app screens.');
+      else add('play.phone_screenshots', 'ok', `${shots.length} phone screenshot${shots.length === 1 ? '' : 's'} meet Play's graphic rules.`);
+    }
   }
   if (io) {
     const hints = (X && X.build.xcodeHints) || [], vers = hints.map(h => h.version), maxV = vers.sort(vcmp).pop();

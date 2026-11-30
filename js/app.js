@@ -313,7 +313,7 @@
   }
   async function ensureShots() {
     if (GEN.shots && GEN.shotsLang === S.lang && GEN.shotsKey === S.dec.icon) return;
-    const caps = G.features(S.A, S.lang);
+    const caps = G.shotSlides(S.A, S.lang);
     GEN.shots = await X.shots(S.A, S.lang, GEN.brand, caps, 'play');
     GEN.shotsLang = S.lang; GEN.shotsKey = S.dec.icon;
   }

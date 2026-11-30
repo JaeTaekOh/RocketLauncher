@@ -293,6 +293,15 @@
    "rule": "Apps built with the iOS 27 SDK must include a launch screen in Info.plist (UILaunchStoryboardName, UILaunchStoryboards, UILaunchScreen, or UILaunchScreens) or the upload is rejected (ITMS-90870). Required for all uploads from April 2027.",
    "source": "https://developer.apple.com/documentation/technotes/tn3208-preparing-your-apps-launch-screen-to-meet-app-store-requirements",
    "verified_on": "2026-11-26"
+  },
+  {
+   "id": "play.phone_screenshots",
+   "store": "play",
+   "kind": "screenshots",
+   "status": "in_force",
+   "rule": "Phone screenshots must be JPEG or 24-bit PNG (no alpha), each side 320–3840 px, and the long side no more than 2.3× the short side. Upload 2 to 8 phone screenshots, up to 8 MB each. Recommended portrait size is 1080×1920 (9:16).",
+   "source": "https://support.google.com/googleplay/android-developer/answer/9866151",
+   "verified_on": "2026-11-30"
   }
  ],
  "countries": [

@@ -5,6 +5,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { DOMParser as LinkeDOMParser } from 'linkedom';
+import zlib from 'node:zlib';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = process.env.ROCKETLAUNCHER_ROOT || path.resolve(HERE, '..', '..');
@@ -69,6 +70,9 @@ if (canvasLib) {
   g.document = { createElement() { throw new Error('graphics unavailable'); }, fonts: { load: async () => [] } };
 }
 
+
+/* 그래픽 PNG를 24비트(알파 없음)로 쓸 때 Node zlib을 쓴다 */
+g.RL_deflate = u8 => zlib.deflateSync(Buffer.from(u8));
 const ORDER = ['config.js', 'i18n-en.js', 'i18n-ko.js', 'i18n-th.js', 'i18n-zh.js', 'i18n-hi.js', 'i18n-stage.js', 'i18n.js', 'zip.js', 'sample-data.js', 'sources.js', 'detect.js', 'analyzer.js', 'generator.js', 'graphics.js', 'flow.js', 'lessons.js'];
 for (const f of ORDER) {
   const file = path.join(JS, f);

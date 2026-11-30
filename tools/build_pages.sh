@@ -31,6 +31,8 @@ cp -f "$ROOT/assets/icon.jpg" "$ROOT/assets/favicon.svg" "$ROOT/assets/favicon-4
 cp -f "$ROOT/fonts/geist/"*.woff2 "$APP/fonts/geist/"
 cp -f "$ROOT/fonts/gothic-a1/"*.woff2 "$APP/fonts/gothic-a1/"
 cp -f "$ROOT/fonts/plex-thai/"*.woff2 "$APP/fonts/plex-thai/"
+mkdir -p "$APP/fonts/pretendard"
+cp -f "$ROOT/fonts/pretendard/"*.woff2 "$APP/fonts/pretendard/"
 cp -f "$ROOT/fonts/LICENSES" "$APP/fonts/LICENSES"
 
 # Root privacy page: reuse the app policy, with font paths for the marketing site.

@@ -446,5 +446,85 @@ ${types.join('\n')}
     return REJECTIONS.find(r => (!store || r.store === store) && r.match.test(t)) || REJECTIONS.find(r => r.match.test(t)) || null;
   }
 
-  window.RLGen = { LANGS, CAT, listing, features, dataSafety, dataSafetyCsv, rating, privacyPolicy, deletionPage, supportPage, patches, xcprivacy, REJECTIONS, matchRejection, asoClean, asoIssues, nameOf, tagOf, clip, esc };
+
+  /* 스토어 스샷 문구: 앱에 실제로 있는 기능만. 순위·수상·별점·광고·지어낸 숫자는 빼다. */
+  const HYPE = /(?:^|[^\w])(#1|n°?\s*1|top\s*\d+|best(?:\s+app)?|award[- ]?winning|\bwinner\b|rated\s+\d|★+|⭐+|\d+(?:\.\d+)?\s*stars?|\d[\d,.]{2,}\s*(?:million|billion|만|억)\s*(?:users?|downloads?|설치|다운로드)|수상|\b1위\b|별점|\b광고\b)(?=$|[^\w])/i;
+  const ADWORD = /(?:^|[^a-zA-Z])ads?(?:$|[^a-zA-Z])|\badvertis|\bsponsored\b/;
+  function captionClean(s) {
+    s = String(s || '').trim();
+    if (!s) return '';
+    if (HYPE.test(s) || ADWORD.test(s) || /광고|수상|별점|1위/.test(s)) return '';
+    return s;
+  }
+  function splitHighlight(text) {
+    const s = captionClean(text); if (!s) return [{ text: '', highlight: false }];
+    const byLine = s.split(/\s*\/\s*|\n+/).map(x => x.trim()).filter(Boolean);
+    if (byLine.length >= 2) return byLine.map((t, i) => ({ text: t, highlight: i === byLine.length - 1 }));
+    /* 마지막 구절만 강조 — 새 단어를 만들지 않고 있는 문구만 나눈다 */
+    const parts = s.split(/(\s+)/);
+    const words = []; let buf = '';
+    parts.forEach(p => { if (!p) return; if (/^\s+$/.test(p)) { if (buf) words.push(buf); buf = ''; words.push(p); } else buf += p; });
+    if (buf) words.push(buf);
+    const real = words.filter(w => !/^\s+$/.test(w));
+    if (real.length <= 2) return [{ text: s, highlight: true }];
+    const hi = Math.max(1, Math.ceil(real.length / 3));
+    let seen = 0, out = [], cur = '', mark = false;
+    words.forEach(w => {
+      const isW = !/^\s+$/.test(w);
+      if (isW) seen++;
+      const now = seen > real.length - hi;
+      if (cur && now !== mark) { out.push({ text: cur, highlight: mark }); cur = w; mark = now; }
+      else { cur += w; if (isW) mark = now; }
+    });
+    if (cur) out.push({ text: cur, highlight: mark });
+    if (!out.some(p => p.highlight && p.text.trim())) return [{ text: s, highlight: false }];
+    return out;
+  }
+  function badgeOf(text, lang) {
+    const s = captionClean(text); if (!s) return '';
+    const cut = s.replace(/\s*[(（].*$/, '').trim();
+    if (lang === 'ko' || lang === 'zh') return clip(cut.replace(/\s.+$/, ''), 10);
+    const words = cut.split(/\s+/).slice(0, 3).join(' ');
+    return clip(words, 18);
+  }
+  function shotSlides(A, lang) {
+    const name = nameOf(A, lang);
+    const tag = captionClean(tagOf(A, lang)) || name;
+    const feats = features(A, lang).map(captionClean).filter(Boolean);
+    const nShot = (A.screenshots && A.screenshots.length) || 0;
+    const count = Math.min(8, Math.max(nShot || 3, 2));
+    const slides = [];
+    const featItems = feats.slice(0, 3).map(f => {
+      const m = f.split(/\s*[—–:：]\s+/);
+      if (m.length >= 2) return { title: m[0], sub: m.slice(1).join(' ') };
+      const paren = f.match(/^(.*?)[(（](.*)[)）]\s*$/);
+      if (paren) return { title: paren[1].trim(), sub: paren[2].trim() };
+      return { title: f, sub: '' };
+    });
+    slides.push({
+      badge: null,
+      showBrand: true,
+      title: splitHighlight(tag),
+      /* 소개 장에 기능 세 줄이 있으면 같은 문장을 부제로 반복하지 않는다 */
+      subtitle: featItems.length ? '' : ((feats[0] && feats[0] !== tag) ? feats[0] : ''),
+      features: featItems
+    });
+    for (let i = 1; i < count; i++) {
+      const f = feats[Math.min(i, Math.max(feats.length - 1, 0))] || tag;
+      const parts = splitHighlight(f);
+      const hi = parts.filter(p => p.highlight).map(p => p.text).join('').trim();
+      const rest = parts.filter(p => !p.highlight).map(p => p.text).join('').trim();
+      slides.push({
+        badge: badgeOf(f, lang),
+        showBrand: false,
+        title: parts,
+        subtitle: (rest && hi && f !== tag) ? '' : (feats[(i + 1) % Math.max(feats.length, 1)] && feats[(i + 1) % Math.max(feats.length, 1)] !== f ? '' : ''),
+        features: null
+      });
+    }
+    return slides;
+  }
+
+  window.RLGen = { LANGS, CAT, listing, features, shotSlides, dataSafety, dataSafetyCsv, rating, privacyPolicy, deletionPage, supportPage, patches, xcprivacy, REJECTIONS, matchRejection, asoClean, asoIssues, nameOf, tagOf, clip, esc, captionClean };
+
 })();

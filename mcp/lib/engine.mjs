@@ -442,7 +442,7 @@ async function graphics(st, L, kinds) {
     const nm = C.title(L).split(/ [-–:] /)[0], tg = C.short(L).replace(/[.。]$/, '');
     out.features = await Promise.all(STYLE.feature.map(s => Gfx.feature(A, L, s, brand, iconUrl, nm, tg)));
   }
-  if (kinds.includes('screenshots')) out.shots = await Gfx.shots(A, L, brand, Gen.features(A, L), 'play');
+  if (kinds.includes('screenshots')) out.shots = await Gfx.shots(A, L, brand, Gen.shotSlides(A, L), 'play');
   return out;
 }
 export async function preview(st, kind, lang) {

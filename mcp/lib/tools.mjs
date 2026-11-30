@@ -76,7 +76,7 @@ export function createServer({ allowPath = true, inlineZip = false } = {}) {
 
   server.registerTool('rocketlauncher_preview_graphics', {
     title: 'Show icon / feature graphic / screenshot options',
-    description: 'Render the store graphics so the user can pick: kind=icons (3 icon options, 512×512), feature (3 Google Play feature graphics, 1024×500, using the chosen title and icon), screenshots (store screenshots 1080×1920 made from the app\'s own screenshots). Returns the images and the saved file paths.',
+    description: 'Render the store graphics so the user can pick: kind=icons (3 icon options, 512×512), feature (3 Google Play feature graphics, 1024×500, using the chosen title and icon), screenshots (Play phone screenshots 1080×1920, 24-bit PNG with no alpha, in the shared store-screenshot layout: top caption, Dynamic Island phone frame, background from the app theme color). Captions use only features the app actually has (no rankings, awards, star ratings, ads, or invented stats). Returns the images and the saved file paths.',
     inputSchema: { project_id: pid, kind: z.enum(['icons', 'feature', 'screenshots']), lang }, annotations: RO
   }, wrap(async a => {
     const r = await E.preview(E.load(a.project_id, a.lang), a.kind, a.lang);
