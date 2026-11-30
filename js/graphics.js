@@ -58,13 +58,29 @@
   }
   function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; }
   function rr(x, X, Y, W, H, R) { R = Math.max(0, Math.min(R, W / 2, H / 2)); x.beginPath(); x.moveTo(X + R, Y); x.arcTo(X + W, Y, X + W, Y + H, R); x.arcTo(X + W, Y + H, X, Y + H, R); x.arcTo(X, Y + H, X, Y, R); x.arcTo(X, Y, X + W, Y, R); x.closePath(); }
-  function wrap(x, text, maxW, maxLines) {
+  function wrap(x, text, maxW, maxLines, opts) {
     /* 단어 단위로 자른다. 띄어쓰기가 없는 태국어도 Intl.Segmenter 로 단어 경계를 찾는다 */
+    const allowEllipsis = !(opts && opts.ellipsis === false);
     const words = (typeof Intl !== 'undefined' && Intl.Segmenter) ? [...new Intl.Segmenter(undefined, { granularity: 'word' }).segment(text)].map(s => s.segment) : /\s/.test(text) ? text.split(/(\s+)/) : [...text]; const lines = []; let cur = '';
     for (const w of words) { const t = cur + w; if (x.measureText(t).width > maxW && cur.trim()) { lines.push(cur.trim()); cur = w.trimStart(); } else cur = t; }
     if (cur.trim()) lines.push(cur.trim());
-    if (lines.length > maxLines) { lines.length = maxLines; lines[maxLines - 1] = lines[maxLines - 1].replace(/.{2}$/, '…'); }
+    if (lines.length > maxLines) {
+      lines.length = maxLines;
+      if (allowEllipsis) lines[maxLines - 1] = lines[maxLines - 1].replace(/.{2}$/, '…');
+    }
     return lines;
+  }
+  function fitWrap(x, text, maxW, maxLines, startFs, fontOf, minFs) {
+    let fs = startFs;
+    const min = minFs || Math.max(12, Math.round(startFs * .72));
+    while (fs >= min) {
+      x.font = fontOf(fs);
+      const lines = wrap(x, String(text || ''), maxW, 99, { ellipsis: false });
+      if (lines.length <= maxLines && lines.every(l => x.measureText(l).width <= maxW + 0.5)) return { fs, lines };
+      fs -= 1;
+    }
+    x.font = fontOf(min);
+    return { fs: min, lines: wrap(x, String(text || ''), maxW, maxLines, { ellipsis: false }) };
   }
   function monogram(x, name, size, bg, fg) { x.fillStyle = bg; x.fillRect(0, 0, size, size); x.fillStyle = fg; x.font = `700 ${size * .48}px ${FONT.en}`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText((name || 'A').trim().charAt(0).toUpperCase(), size / 2, size * .53); }
 
@@ -346,53 +362,72 @@
   function setLetterSpacing(x, px) {
     try { if ('letterSpacing' in x) x.letterSpacing = (px || 0) + 'px'; } catch (e) { }
   }
-  function paintTitle(x, parts, X, Y, maxW, fs, lang, pal, maxLines) {
-    x.font = `800 ${fs}px ${FONT[lang]}`; x.textAlign = 'left'; x.textBaseline = 'alphabetic';
-    setLetterSpacing(x, fs * -0.045);
+  function layoutTitle(x, parts, maxW, fs, lang, maxLines) {
     const words = [];
-    parts.forEach(p => {
-      const segs = (typeof Intl !== 'undefined' && Intl.Segmenter) ? [...new Intl.Segmenter(undefined, { granularity: 'word' }).segment(String(p.text || ''))].map(s => s.segment) : String(p.text || '').split(/(\s+)/);
+    parts.forEach((p, pi) => {
+      if (p.break && words.length) words.push({ text: '\n', highlight: false, hard: true });
+      const raw = String(p.text || '');
+      const prev = words.length && words[words.length - 1];
+      if (prev && !prev.hard && !/\s$/.test(prev.text) && raw && !/^\s/.test(raw)) words.push({ text: ' ', highlight: false });
+      const segs = (typeof Intl !== 'undefined' && Intl.Segmenter) ? [...new Intl.Segmenter(undefined, { granularity: 'word' }).segment(raw)].map(s => s.segment) : raw.split(/(\s+)/);
       segs.forEach(s => { if (s) words.push({ text: s, highlight: !!p.highlight }); });
     });
-    const lines = []; let cur = [];
+    x.font = `800 ${fs}px ${FONT[lang]}`;
+    setLetterSpacing(x, fs * -0.045);
     const widthOf = arr => arr.reduce((w, t) => w + x.measureText(t.text).width, 0);
+    const lines = []; let cur = [];
     words.forEach(w => {
+      if (w.hard) { if (cur.length) lines.push(cur); cur = []; return; }
       const trial = cur.concat(w);
-      if (cur.length && widthOf(trial) > maxW) { lines.push(cur); cur = [w]; if (w.text.startsWith && /^\s+$/.test(w.text)) cur = []; }
+      if (cur.length && widthOf(trial) > maxW) { lines.push(cur); cur = [w]; if (/^\s+$/.test(w.text)) cur = []; }
       else cur = trial;
     });
     if (cur.length) lines.push(cur);
-    const used = lines.slice(0, maxLines);
-    const lh = fs * 1.13;
-    used.forEach((line, i) => {
+    const fits = lines.length <= maxLines && lines.every(line => widthOf(line) <= maxW + 0.5);
+    setLetterSpacing(x, 0);
+    return { lines, fits, widthOf };
+  }
+  function paintTitle(x, parts, X, Y, maxW, fs, lang, pal, maxLines) {
+    /* 제목은 잘라 말줄임하지 않는다. 안 맞으면 글자만 줄인다. */
+    let usedFs = fs, laid = layoutTitle(x, parts, maxW, usedFs, lang, maxLines);
+    const min = Math.max(22, Math.round(fs * .72));
+    while (!laid.fits && usedFs > min) { usedFs -= 1; laid = layoutTitle(x, parts, maxW, usedFs, lang, maxLines); }
+    x.font = `800 ${usedFs}px ${FONT[lang]}`; x.textAlign = 'left'; x.textBaseline = 'alphabetic';
+    setLetterSpacing(x, usedFs * -0.045);
+    const lh = usedFs * 1.13;
+    laid.lines.forEach((line, i) => {
       let xx = X;
       line.forEach(t => {
         x.fillStyle = t.highlight ? pal.accent : pal.text;
-        x.fillText(t.text, xx, Y + i * lh + fs);
+        x.fillText(t.text, xx, Y + i * lh + usedFs);
         xx += x.measureText(t.text).width;
       });
     });
     setLetterSpacing(x, 0);
-    return used.length * lh + fs * 0.05;
+    return laid.lines.length * lh + usedFs * 0.05;
   }
   function paintWrapped(x, text, X, Y, maxW, fs, lang, color, maxLines, weight) {
-    x.fillStyle = color; x.font = `${weight || 500} ${fs}px ${FONT[lang]}`; x.textAlign = 'left'; x.textBaseline = 'alphabetic';
-    setLetterSpacing(x, fs * -0.025);
-    const lines = wrap(x, String(text || ''), maxW, maxLines);
-    const lh = fs * 1.38;
-    lines.forEach((l, i) => x.fillText(l, X, Y + i * lh + fs));
+    const fontOf = size => `${weight || 500} ${size}px ${FONT[lang]}`;
+    const fit = fitWrap(x, text, maxW, maxLines, fs, fontOf, Math.max(16, Math.round(fs * .72)));
+    x.fillStyle = color; x.font = fontOf(fit.fs); x.textAlign = 'left'; x.textBaseline = 'alphabetic';
+    setLetterSpacing(x, fit.fs * -0.025);
+    const lh = fit.fs * 1.38;
+    fit.lines.forEach((l, i) => x.fillText(l, X, Y + i * lh + fit.fs));
     setLetterSpacing(x, 0);
-    return lines.length * lh;
+    return fit.lines.length * lh;
   }
   function drawBadge(x, label, X, Y, lang, pal, fs) {
     if (!label) return 0;
-    x.font = `700 ${fs}px ${FONT[lang]}`;
-    const padX = fs * .7, padY = fs * .32, w = x.measureText(label).width + padX * 2 + fs * 0.2, h = fs + padY * 2;
+    let used = fs;
+    x.font = `700 ${used}px ${FONT[lang]}`;
+    const maxW = 1080; /* badge is a short 1–3 word label; shrink rather than ellipsize */
+    while (used > 18 && x.measureText(label).width > maxW * 0.7) { used -= 1; x.font = `700 ${used}px ${FONT[lang]}`; }
+    const padX = used * .7, padY = used * .32, w = x.measureText(label).width + padX * 2 + used * 0.2, h = used + padY * 2;
     rr(x, X, Y, w, h, h / 2);
     x.fillStyle = 'rgba(255,255,255,.10)'; x.fill();
-    x.strokeStyle = 'rgba(255,255,255,.22)'; x.lineWidth = Math.max(1, fs * .05); x.stroke();
+    x.strokeStyle = 'rgba(255,255,255,.22)'; x.lineWidth = Math.max(1, used * .05); x.stroke();
     x.fillStyle = pal.accent; x.textAlign = 'left'; x.textBaseline = 'middle';
-    x.fillText(label, X + padX, Y + h / 2 + fs * .04);
+    x.fillText(label, X + padX, Y + h / 2 + used * .04);
     return h;
   }
 
@@ -404,8 +439,9 @@
     const pal = themePalette(brand);
     const S = W / 1320;
     const screens = A && A.screenshots && A.screenshots.length ? A.screenshots : [null, null, null];
-    const slides = normalizeSlides(captions && captions.length ? captions : (A && A.appName ? [A.appName, A.appName, A.appName] : ['', '', '']), A, lang);
-    const n = Math.min(Math.max(slides.length, screens.length ? Math.min(screens.length, 8) : 3, 2), 8);
+    const slides = normalizeSlides(captions && captions.length ? captions : (A && A.appName ? [A.appName] : ['']), A, lang);
+    /* 슬라이드 수만큼만 그린다. 화면이 더 많아도 같은 제목을 반복하지 않는다. */
+    const n = Math.min(8, Math.max(slides.length, 1));
     const out = [];
     const imgs = [];
     for (let i = 0; i < Math.max(n, screens.length, 2); i++) imgs.push(screens[i] && screens[i].dataUrl ? await img(screens[i].dataUrl) : null);
@@ -446,8 +482,8 @@
       }
 
       const titleFs = intro ? (play ? 134 : 146) * S : (play ? 116 : 132) * S;
-      y += paintTitle(x, slide.title, padX, y, W - padX * 2, titleFs, lang, pal, intro ? 4 : 3);
-      y += (play ? (intro ? 28 : 24) : (intro ? 40 : 34)) * S * 0.15;
+      y += paintTitle(x, slide.title, padX, y, W - padX * 2, titleFs, lang, pal, 2);
+      y += (play ? (intro ? 28 : 24) : (intro ? 40 : 34)) * S * 0.85;
 
       if (slide.subtitle) {
         const subFs = intro ? (play ? 52 : 56) * S : (play ? 46 : 52) * S;
@@ -455,8 +491,8 @@
       }
 
       if (intro && slide.features && slide.features.length) {
-        y += (play ? 48 : 80) * S * 0.55;
-        const ic = (play ? 84 : 120) * S, tFs = (play ? 44 : 56) * S, sFs = (play ? 32 : 38) * S;
+        y += (play ? 48 : 80) * S;
+        const ic = (play ? 100 : 120) * S, tFs0 = (play ? 52 : 56) * S, sFs0 = (play ? 36 : 38) * S;
         slide.features.slice(0, 3).forEach(f => {
           const title = typeof f === 'string' ? f : (f.title || f.text || '');
           const sub = typeof f === 'string' ? '' : (f.sub || f.subtitle || '');
@@ -465,17 +501,24 @@
           x.strokeStyle = 'rgba(255,255,255,.3)'; x.lineWidth = 2 * S; x.stroke();
           /* 간단한 점 아이콘 — 순위를 나타내는 별은 쓰지 않는다 */
           x.fillStyle = pal.text; x.beginPath(); x.arc(padX + ic / 2, y + ic / 2, ic * .14, 0, Math.PI * 2); x.fill();
-          const tx = padX + ic + 36 * S;
-          x.fillStyle = pal.text; x.font = `800 ${tFs}px ${FONT[lang]}`; x.textAlign = 'left'; x.textBaseline = 'alphabetic';
-          const tl = wrap(x, title, W - tx - padX, 2);
-          tl.forEach((l, i) => x.fillText(l, tx, y + tFs + i * tFs * 1.15));
-          let fh = tl.length * tFs * 1.15;
-          if (sub) { x.fillStyle = hexAlpha(pal.text, .82); x.font = `500 ${sFs}px ${FONT[lang]}`; const sl = wrap(x, sub, W - tx - padX, 2); sl.forEach((l, i) => x.fillText(l, tx, y + fh + sFs * 1.15 + i * sFs * 1.3)); fh += sl.length * sFs * 1.3 + 6 * S; }
-          y += Math.max(ic, fh) + (play ? 14 : 34) * S;
+          const tx = padX + ic + 36 * S, tw = W - tx - padX;
+          const fontT = size => `800 ${size}px ${FONT[lang]}`;
+          const tFit = fitWrap(x, title, tw, 2, tFs0, fontT, Math.max(22, Math.round(tFs0 * .78)));
+          tFit.lines.forEach((l, i) => { x.fillStyle = pal.text; x.font = fontT(tFit.fs); x.textAlign = 'left'; x.textBaseline = 'alphabetic'; x.fillText(l, tx, y + tFit.fs + i * tFit.fs * 1.15); });
+          let fh = tFit.lines.length * tFit.fs * 1.15;
+          if (sub) {
+            const fontS = size => `500 ${size}px ${FONT[lang]}`;
+            const sFit = fitWrap(x, sub, tw, 2, sFs0, fontS, Math.max(18, Math.round(sFs0 * .78)));
+            sFit.lines.forEach((l, i) => { x.fillStyle = hexAlpha(pal.text, .82); x.font = fontS(sFit.fs); x.fillText(l, tx, y + fh + sFit.fs * 1.15 + i * sFit.fs * 1.3); });
+            fh += sFit.lines.length * sFit.fs * 1.3 + 6 * S;
+          }
+          y += Math.max(ic, fh) + (play ? 22 : 34) * S;
         });
       }
 
-      const stageTop = y + (play ? (twin ? (intro ? 28 : 20) : 50) : (twin ? 70 : 70)) * S * 0.55;
+      /* 소개 장은 개디처럼 문구를 다 그린 뒤에 휴대폰을 두어, 기능 문구를 가리지 않게 한다 */
+      const minStage = intro ? H * 0.56 : (play ? H * 0.36 : H * 0.34);
+      const stageTop = Math.max(y + (play ? 20 : 40) * S, intro ? minStage : y + (play ? 50 : 70) * S * 0.4);
       if (twin) {
         const pw = phW('twin', intro);
         /* q2 (오른쪽, +4도) 먼저, q1 (왼쪽, -4도) 위 */
@@ -498,5 +541,5 @@
     }
     return out;
   }
-  window.RLGfx = { icons, feature, shots, avgColor, mix, onColor, lum, contrast, themePalette, inspectStoreImage, playPhoneScreenshotIssues, encodePng24, canvasPng24DataUrl, PLAY_SHOT, img };
+  window.RLGfx = { icons, feature, shots, avgColor, mix, onColor, lum, contrast, themePalette, inspectStoreImage, playPhoneScreenshotIssues, encodePng24, canvasPng24DataUrl, PLAY_SHOT, img, wrap, fitWrap, paintTitle, layoutTitle };
 })();

@@ -229,5 +229,84 @@ const reqNone = await E.release('requirements', stNone.id, {}, 'en');
 const rowNone = (reqNone.rows || []).find(r => r.id === 'play.phone_screenshots');
 check(rowNone && rowNone.severity === 'info', 'no screenshots yet is info, not a block', rowNone);
 
+
+console.log('\n[shots-preset] no truncation, short badges, unique titles');
+function sampleApp(extra) {
+  return {
+    appName: 'SnapLedger', names: { en: 'SnapLedger', ko: '스냅레저' },
+    tagline: { en: 'Track spending easily and stay on budget', ko: '지출을 쉽게 기록하고 예산을 관리하세요' },
+    categories: ['finance'],
+    sdk: { ocr: true, camera: true, localDb: true, notifications: true },
+    strings: { en: {}, ko: {} }, readme: { features: [], summary: '' },
+    screenshots: [
+      { path: 'play/screenshots/01-home.png' },
+      { path: 'play/screenshots/02-list.png' },
+      { path: 'play/screenshots/03-map.png' },
+      { path: 'play/screenshots/04-detail.png' },
+      { path: 'play/screenshots/05-alerts.png' },
+      { path: 'play/screenshots/06-settings.png' },
+      { path: 'play/screenshots/07-dark.png' }
+    ],
+    prepared: null, developer: {}, ...(extra || {})
+  };
+}
+const ellip = v => /…|\.\.\./.test(typeof v === 'string' ? v : JSON.stringify(v));
+const titleText = parts => (Array.isArray(parts) ? parts.map(p => p.text).join(' ') : String(parts || '')).replace(/\s+/g, ' ').trim();
+
+const longFeat = 'Suggests a category for each expense: groceries, dining, transport and more';
+const head = Gen.toHeadline(longFeat, 'en');
+check(!ellip(head) && !/groceries|dining/.test(titleText(head.title)), 'a long feature is shortened into a headline, not cut mid-phrase', head);
+check(/category/i.test(titleText(head.title)) && /groceries/i.test(head.subtitle), 'the leftover after the headline becomes the subtitle', head);
+check(head.title.length <= 2 && head.title.some(p => p.highlight && String(p.text).trim()), 'the headline is at most two lines with a highlight');
+check(Gen.badgeOf(longFeat, 'en') === 'Categories' && !ellip(Gen.badgeOf(longFeat, 'en')), 'the badge is a short label, not a clipped sentence', Gen.badgeOf(longFeat, 'en'));
+check(Gen.badgeOf('Set a monthly budget and see your progress at a glance', 'en') === 'Budget', 'budget feature gets a 1-word badge');
+check(Gen.badgeOf('Helpful reminders at the right moment', 'en') === 'Reminders', 'reminder feature gets a 1-word badge');
+
+function assertSlides(slides, label) {
+  const keys = slides.map(s => Gen.titleKey(s.title));
+  check(!slides.some(ellip), label + ': no title or badge uses an ellipsis');
+  check(new Set(keys).size === keys.length, label + ': every shot title is unique', keys);
+  const later = slides.filter(s => !s.showBrand);
+  check(later.every(s => {
+    const n = String(s.badge || '').trim().split(/\s+/).filter(Boolean).length;
+    return s.badge && n >= 1 && n <= 3 && !ellip(s.badge);
+  }), label + ': non-intro badges are 1–3 word labels', later.map(s => s.badge));
+  check(later.every(s => s.subtitle && String(s.subtitle).trim() && s.title.some(p => p.highlight && String(p.text).trim())), label + ': every non-intro shot has a highlight phrase and a subtitle', later.map(s => ({ badge: s.badge, title: titleText(s.title), sub: s.subtitle })));
+  return keys;
+}
+
+const full = Gen.shotSlides(sampleApp(), 'en');
+assertSlides(full, 'seven named screens');
+check(full.some(s => /Works offline/i.test(titleText(s.title))), 'offline is still a titled shot when it is a feature');
+check(full.filter(s => /Works offline/i.test(titleText(s.title))).length === 1, 'Works offline is not repeated');
+
+const fewFeats = Gen.shotSlides(sampleApp({ sdk: { ocr: true } }), 'en');
+assertSlides(fewFeats, 'fewer features than screens');
+check(fewFeats.some(s => s.kind === 'dark' || s.kind === 'settings' || /settings|dark mode|list|map|alerts|details/i.test(s.badge || '')), 'extra shots use the screen itself when features run out', fewFeats.map(s => ({ badge: s.badge, kind: s.kind, title: titleText(s.title) })));
+check(!fewFeats.some((s, i) => i > 0 && /Works offline/i.test(titleText(s.title))), 'a short feature list is not padded with a repeated offline title');
+
+const generic = Gen.shotSlides(sampleApp({ screenshots: [{ path: '1.png' }, { path: '2.png' }, { path: '3.png' }] }), 'en');
+assertSlides(generic, 'generic screenshot paths');
+check(generic.length <= 8, 'never more than 8 shots');
+
+const koSlides = Gen.shotSlides(sampleApp(), 'ko');
+assertSlides(koSlides, 'Korean');
+check(koSlides.every(s => !ellip(s)), 'Korean titles and badges have no ellipsis');
+
+if (hasGraphics) {
+  const { createCanvas } = await import('@napi-rs/canvas');
+  const c = createCanvas(1080, 400); const x = c.getContext('2d');
+  const parts = head.title;
+  const laid = Gfx.layoutTitle(x, parts, 1080 - 160, 116, 'en', 2);
+  const painted = titleText(laid.lines.flat());
+  check(!ellip(painted) && !ellip(Gfx.wrap(x, longFeat, 200, 2, { ellipsis: false }).join(' ')), 'wrap and title layout never insert an ellipsis when told not to', { painted, laid });
+  check(painted.replace(/\s+/g, ' ').trim().toLowerCase() === titleText(parts).toLowerCase(), 'paintTitle keeps every title word instead of truncating', { painted, src: titleText(parts), fsFit: laid.fits });
+  const longParts = [{ text: 'Suggests a category for each expense groceries dining transport and more', highlight: true }];
+  const longLaid = Gfx.layoutTitle(x, longParts, 1080 - 160, 116, 'en', 2);
+  let fs = 116, cur = longLaid, min = Math.max(22, Math.round(116 * .72));
+  while (!cur.fits && fs > min) { fs -= 1; cur = Gfx.layoutTitle(x, longParts, 1080 - 160, fs, 'en', 2); }
+  check(titleText(cur.lines.flat()).toLowerCase().includes('suggests a category'), 'shrinking the font still paints the start of a long title', cur);
+}
+
 console.log('\n[shots-preset] ' + pass + ' passed, ' + failN + ' failed');
 if (failN) process.exit(1);

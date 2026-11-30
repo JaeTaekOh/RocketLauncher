@@ -456,18 +456,18 @@ ${types.join('\n')}
     if (HYPE.test(s) || ADWORD.test(s) || /광고|수상|별점|1위/.test(s)) return '';
     return s;
   }
+
   function splitHighlight(text) {
-    const s = captionClean(text); if (!s) return [{ text: '', highlight: false }];
+    const s = String(text || '').trim(); if (!s) return [{ text: '', highlight: false }];
     const byLine = s.split(/\s*\/\s*|\n+/).map(x => x.trim()).filter(Boolean);
-    if (byLine.length >= 2) return byLine.map((t, i) => ({ text: t, highlight: i === byLine.length - 1 }));
-    /* 마지막 구절만 강조 — 새 단어를 만들지 않고 있는 문구만 나눈다 */
+    if (byLine.length >= 2) return byLine.map((t, i) => ({ text: t, highlight: i === byLine.length - 1, break: i > 0 }));
     const parts = s.split(/(\s+)/);
     const words = []; let buf = '';
     parts.forEach(p => { if (!p) return; if (/^\s+$/.test(p)) { if (buf) words.push(buf); buf = ''; words.push(p); } else buf += p; });
     if (buf) words.push(buf);
     const real = words.filter(w => !/^\s+$/.test(w));
     if (real.length <= 2) return [{ text: s, highlight: true }];
-    const hi = Math.max(1, Math.ceil(real.length / 3));
+    const hi = Math.max(1, Math.min(3, Math.ceil(real.length / 3)));
     let seen = 0, out = [], cur = '', mark = false;
     words.forEach(w => {
       const isW = !/^\s+$/.test(w);
@@ -477,23 +477,167 @@ ${types.join('\n')}
       else { cur += w; if (isW) mark = now; }
     });
     if (cur) out.push({ text: cur, highlight: mark });
-    if (!out.some(p => p.highlight && p.text.trim())) return [{ text: s, highlight: false }];
+    if (!out.some(p => p.highlight && p.text.trim())) out[out.length - 1].highlight = true;
     return out;
   }
-  function badgeOf(text, lang) {
-    const s = captionClean(text); if (!s) return '';
-    const cut = s.replace(/\s*[(（].*$/, '').trim();
-    if (lang === 'ko' || lang === 'zh') return clip(cut.replace(/\s.+$/, ''), 10);
-    const words = cut.split(/\s+/).slice(0, 3).join(' ');
-    return clip(words, 18);
+  function titleKey(parts) {
+    return (Array.isArray(parts) ? parts.map(p => p.text).join(' ') : String(parts || '')).replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+  function titleWords(s, lang) {
+    s = String(s || '').trim();
+    if (!s) return [];
+    if (lang === 'zh') return s.split(/\s+/).filter(Boolean).flatMap(w => w.length > 8 ? w.split(/(?<=.{2})/) : [w]).filter(Boolean);
+    return s.split(/\s+/).filter(Boolean);
+  }
+  function capFirst(s) {
+    s = String(s || '').trim();
+    if (!s) return s;
+    if (/^[A-Za-z]/.test(s)) return s.charAt(0).toUpperCase() + s.slice(1);
+    return s;
+  }
+  /* 짧은 제목(최대 두 줄, 줄당 약 3–6 단어) + 나머지는 부제. 단어를 잘라 말줄임을 만들지 않는다. */
+  function toHeadline(text, lang) {
+    const raw = captionClean(text) || String(text || '').trim();
+    if (!raw) return { title: [{ text: '', highlight: false }], subtitle: '' };
+    let head = raw, rest = '';
+    const col = raw.split(/\s*[:：]\s+/);
+    if (col.length >= 2 && col[0].trim()) { head = col[0].trim(); rest = col.slice(1).join(': ').trim(); }
+    else {
+      const m = lang === 'ko' ? raw.match(/^(.*?(?:고|며|면))\s+(.+)$/) : raw.match(/^(.*?)\s+and\s+(.+)$/i);
+      if (m && titleWords(m[1], lang).length >= 2 && titleWords(m[2], lang).length >= 2) {
+        const left = m[1].replace(/\s+and$/i, '').trim(), right = m[2].trim();
+        const per0 = (lang === 'ko' || lang === 'zh') ? 6 : 5;
+        if (titleWords(left, lang).length <= per0 && titleWords(right, lang).length <= per0 + 1) {
+          return { title: [{ text: left, highlight: false }, { text: capFirst(right), highlight: true, break: true }], subtitle: capFirst(raw) };
+        }
+        head = left; rest = right;
+      }
+    }
+    const per = (lang === 'ko' || lang === 'zh') ? 6 : 5;
+    const words = titleWords(head, lang);
+    let line1, line2;
+    if (words.length <= per) {
+      /* 짧은 앞절은 억지로 두 줄을 만들지 않고, 마지막만 강조한다 */
+      if (!rest && words.length >= 4) {
+        const weak = /^(at|of|for|to|the|a|an|and|in|on|by|with|from)$/i;
+        let cut = Math.max(2, Math.floor(words.length / 2));
+        if (cut > 2 && weak.test(words[cut - 1])) cut -= 1;
+        if (cut === words.length) cut = Math.max(2, words.length - 2);
+        line1 = words.slice(0, cut).join(' ');
+        line2 = words.slice(cut).join(' ');
+      } else { line1 = head; line2 = ''; }
+    } else {
+      const weak2 = /^(at|of|for|to|the|a|an|and|in|on|by|with|from)$/i;
+      let mid = Math.min(per, Math.max(2, Math.round(Math.min(words.length, per * 2) / 2)));
+      if (mid > 2 && weak2.test(words[mid - 1])) mid -= 1;
+      line1 = words.slice(0, mid).join(' ');
+      const rem = words.slice(mid);
+      if (rem.length > per + 1) {
+        line2 = rem.slice(0, per).join(' ');
+        rest = [rem.slice(per).join(' '), rest].filter(Boolean).join(' ');
+      } else line2 = rem.join(' ');
+    }
+    const title = line2
+      ? [{ text: line1, highlight: false }, { text: capFirst(line2), highlight: true, break: true }]
+      : splitHighlight(line1);
+    const subtitle = capFirst(rest || raw);
+    return { title, subtitle };
+  }
+  const BADGE_KEYS = [
+    { re: /receipt|ocr|\bscan\b|영수증|ใบเสร็จ|收据|रसीद/i, en: 'Receipts', ko: '영수증', th: 'ใบเสร็จ', zh: '收据', hi: 'रसीद' },
+    { re: /budget|예산|งบประมาณ|\bงบ\b|预算|बजट/i, en: 'Budget', ko: '예산', th: 'งบ', zh: '预算', hi: 'बजट' },
+    { re: /categor|항목|หมวด|分类|श्रेणी/i, en: 'Categories', ko: '항목', th: 'หมวดหมู่', zh: '分类', hi: 'श्रेणी' },
+    { re: /report|chart|리포트|통계|รายงาน|报表|图表|रिपोर्ट/i, en: 'Reports', ko: '리포트', th: 'รายงาน', zh: '报表', hi: 'रिपोर्ट' },
+    { re: /remind|alert|notif|알림|แจ้ง|提醒|याद/i, en: 'Reminders', ko: '알림', th: 'การแจ้งเตือน', zh: '提醒', hi: 'रिमाइंडर' },
+    { re: /offline|인터넷이 없어도|ไม่มีอินเทอร์เน็ต|没有网络|बिना इंटरनेट/i, en: 'Offline', ko: '오프라인', th: 'ออฟไลน์', zh: '离线', hi: 'ऑफ़लाइन' },
+    { re: /camera|카메라|กล้อง|相机|कैमरा/i, en: 'Camera', ko: '카메라', th: 'กล้อง', zh: '相机', hi: 'कैमरा' },
+    { re: /location|위치|ตำแหน่ง|位置|लोकेशन/i, en: 'Location', ko: '위치', th: 'ตำแหน่ง', zh: '位置', hi: 'लोकेशन' },
+    { re: /\bmaps?\b|지도|แผนที่|地图/i, en: 'Map', ko: '지도', th: 'แผนที่', zh: '地图', hi: 'नक्शा' },
+    { re: /\blists?\b|목록|รายการ|列表/i, en: 'List', ko: '목록', th: 'รายการ', zh: '列表', hi: 'सूची' },
+    { re: /setting|설정|ตั้งค่า|设置|सेटिंग/i, en: 'Settings', ko: '설정', th: 'ตั้งค่า', zh: '设置', hi: 'सेटिंग' },
+    { re: /dark|다크|어두운|โหมดมืด|深色|डार्क/i, en: 'Dark mode', ko: '다크 모드', th: 'โหมดมืด', zh: '深色模式', hi: 'डार्क मोड' },
+    { re: /sync|backup|백업|สำรอง|备份|बैकअप/i, en: 'Backup', ko: '백업', th: 'สำรอง', zh: '备份', hi: 'बैकअप' }
+  ];
+  const SCREEN = {
+    settings: {
+      badge: { en: 'Settings', ko: '설정', th: 'ตั้งค่า', zh: '设置', hi: 'सेटिंग' },
+      title: { en: 'Open / settings', ko: '앱 / 설정', th: 'เปิด / ตั้งค่า', zh: '打开 / 设置', hi: 'सेटिंग / खोलें' },
+      sub: { en: 'Change the app options on this screen.', ko: '앱 설정을 이 화면에서 바꿔요.', th: 'เปลี่ยนตัวเลือกของแอปในหน้านี้', zh: '在这个画面更改应用选项。', hi: 'इस स्क्रीन पर ऐप के विकल्प बदलें।' }
+    },
+    dark: {
+      badge: { en: 'Dark mode', ko: '다크 모드', th: 'โหมดมืด', zh: '深色模式', hi: 'डार्क मोड' },
+      title: { en: 'Dark / mode', ko: '어두운 / 화면', th: 'หน้าจอ / มืด', zh: '深色 / 屏幕', hi: 'गहरा / स्क्रीन' },
+      sub: { en: 'The app also has a dark screen.', ko: '어두운 화면도 있어요.', th: 'แอปมีหน้าจอโหมดมืดด้วย', zh: '应用也有深色屏幕。', hi: 'ऐप में डार्क स्क्रीन भी है।' }
+    },
+    list: {
+      badge: { en: 'List', ko: '목록', th: 'รายการ', zh: '列表', hi: 'सूची' },
+      title: { en: 'See it as / a list', ko: '목록으로 / 보기', th: 'ดูเป็น / รายการ', zh: '用列表 / 查看', hi: 'सूची में / देखें' },
+      sub: { en: 'Scroll the list to compare items.', ko: '목록을 넘겨 항목을 비교해요.', th: 'เลื่อนรายการเพื่อเปรียบเทียบ', zh: '滑动列表来比较项目。', hi: 'आइटम तुलना करने के लिए सूची स्क्रॉल करें।' }
+    },
+    map: {
+      badge: { en: 'Map', ko: '지도', th: 'แผนที่', zh: '地图', hi: 'नक्शा' },
+      title: { en: 'See it on / the map', ko: '지도에서 / 확인', th: 'ดูบน / แผนที่', zh: '在地图上 / 查看', hi: 'नक्शे पर / देखें' },
+      sub: { en: 'Find places on the map.', ko: '지도에서 위치를 찾아요.', th: 'ค้นหาสถานที่บนแผนที่', zh: '在地图上查找位置。', hi: 'नक्शे पर जगहें खोजें।' }
+    },
+    nav: {
+      badge: { en: 'Directions', ko: '길 안내', th: 'นำทาง', zh: '导航', hi: 'रास्ता' },
+      title: { en: 'Start / directions', ko: '길 안내 / 시작', th: 'เริ่ม / นำทาง', zh: '开始 / 导航', hi: 'रास्ता / शुरू करें' },
+      sub: { en: 'Open directions from this screen.', ko: '이 화면에서 길 안내를 시작해요.', th: 'เริ่มนำทางจากหน้านี้', zh: '从这个画面开始导航。', hi: 'इस स्क्रीन से रास्ता शुरू करें।' }
+    },
+    alerts: {
+      badge: { en: 'Alerts', ko: '알림', th: 'การแจ้งเตือน', zh: '提醒', hi: 'अलर्ट' },
+      title: { en: 'Get / alerts', ko: '알림 / 받기', th: 'รับ / การแจ้งเตือน', zh: '接收 / 提醒', hi: 'अलर्ट / पाएँ' },
+      sub: { en: 'Get a reminder when something changes.', ko: '달라질 때 알림으로 알려 줘요.', th: 'แจ้งเตือนเมื่อมีอะไรเปลี่ยน', zh: '有变化时会提醒你。', hi: 'कुछ बदलने पर याद दिलाएँ।' }
+    },
+    favorites: {
+      badge: { en: 'Favorites', ko: '즐겨찾기', th: 'รายการโปรด', zh: '收藏', hi: 'पसंदीदा' },
+      title: { en: 'Save / favorites', ko: '즐겨찾기 / 저장', th: 'บันทึก / รายการโปรด', zh: '收藏 / 保存', hi: 'पसंदीदा / सहेजें' },
+      sub: { en: 'Save the items you want to reopen later.', ko: '다시 볼 항목을 즐겨찾기에 저장해요.', th: 'บันทึกรายการที่อยากกลับมาดู', zh: '把想再打开的项目收藏起来。', hi: 'बाद में खोलने वाले आइटम सहेजें।' }
+    },
+    home: {
+      badge: { en: 'Home', ko: '홈', th: 'หน้าแรก', zh: '首页', hi: 'होम' },
+      title: { en: 'Start on / the home screen', ko: '홈 화면에서 / 시작', th: 'เริ่มที่ / หน้าแรก', zh: '从首页 / 开始', hi: 'होम स्क्रीन से / शुरू करें' },
+      sub: { en: 'The home screen shows what you need first.', ko: '홈 화면에서 먼저 볼 내용이 나와요.', th: 'หน้าแรกแสดงสิ่งที่ต้องใช้ก่อน', zh: '首页先显示你需要的内容。', hi: 'होम स्क्रीन पर पहले ज़रूरी बात दिखती है।' }
+    },
+    detail: {
+      badge: { en: 'Details', ko: '상세', th: 'รายละเอียด', zh: '详情', hi: 'विवरण' },
+      title: { en: 'See the / details', ko: '자세한 내용 / 보기', th: 'ดู / รายละเอียด', zh: '查看 / 详情', hi: 'विवरण / देखें' },
+      sub: { en: 'Open an item to see its details.', ko: '항목을 열어 자세한 내용을 봐요.', th: 'เปิดรายการเพื่อดูรายละเอียด', zh: '打开项目即可查看详情。', hi: 'विवरण देखने के लिए आइटम खोलें।' }
+    }
+  };
+  function screenKind(path) {
+    const p = String(path || '').toLowerCase();
+    if (/dark|night|야간|어두운|home-dark|settings-dark/.test(p)) return 'dark';
+    if (/setting|설정|pref|gear/.test(p)) return 'settings';
+    if (/favou?rite|즐겨|\bfav\b|\bstars?\b/.test(p)) return 'favorites';
+    if (/alert|notif|알림/.test(p)) return 'alerts';
+    if (/nav|direction|길.?안내|navigate/.test(p)) return 'nav';
+    if (/\bmaps?\b|지도|แผนที่/.test(p)) return 'map';
+    if (/\blists?\b|목록|category-list/.test(p)) return 'list';
+    if (/detail|상세/.test(p)) return 'detail';
+    if (/\bhome\b|홈|\bcards?\b/.test(p)) return 'home';
+    return null;
+  }
+  function badgeOf(text, lang, kind) {
+    if (kind && SCREEN[kind] && SCREEN[kind].badge) return SCREEN[kind].badge[lang] || SCREEN[kind].badge.en;
+    const s = captionClean(text) || String(text || '').trim();
+    for (const k of BADGE_KEYS) if (k.re.test(s)) return k[lang] || k.en;
+    const words = titleWords(s, lang);
+    if (lang === 'ko' || lang === 'zh') return (words[0] || s).slice(0, 8);
+    return words.slice(0, 2).join(' ');
+  }
+  function screenSlide(kind, lang) {
+    const pack = SCREEN[kind]; if (!pack) return null;
+    const title = splitHighlight(pack.title[lang] || pack.title.en);
+    return { badge: pack.badge[lang] || pack.badge.en, showBrand: false, title, subtitle: pack.sub[lang] || pack.sub.en, features: null, kind };
   }
   function shotSlides(A, lang) {
     const name = nameOf(A, lang);
     const tag = captionClean(tagOf(A, lang)) || name;
     const feats = features(A, lang).map(captionClean).filter(Boolean);
-    const nShot = (A.screenshots && A.screenshots.length) || 0;
-    const count = Math.min(8, Math.max(nShot || 3, 2));
-    const slides = [];
+    const shots = (A.screenshots || []).filter(Boolean);
+    const nShot = shots.length;
+    const introH = toHeadline(tag, lang);
     const featItems = feats.slice(0, 3).map(f => {
       const m = f.split(/\s*[—–:：]\s+/);
       if (m.length >= 2) return { title: m[0], sub: m.slice(1).join(' ') };
@@ -501,30 +645,39 @@ ${types.join('\n')}
       if (paren) return { title: paren[1].trim(), sub: paren[2].trim() };
       return { title: f, sub: '' };
     });
-    slides.push({
+    const softKey = s => titleKey(s).replace(/\band\b/g, '').replace(/\s+/g, ' ').trim();
+    const introSub = (introH.subtitle && softKey(introH.subtitle) !== softKey(introH.title)) ? introH.subtitle : '';
+    const slides = [{
       badge: null,
       showBrand: true,
-      title: splitHighlight(tag),
-      /* 소개 장에 기능 세 줄이 있으면 같은 문장을 부제로 반복하지 않는다 */
-      subtitle: featItems.length ? '' : ((feats[0] && feats[0] !== tag) ? feats[0] : ''),
+      title: introH.title,
+      subtitle: introSub,
       features: featItems
-    });
-    for (let i = 1; i < count; i++) {
-      const f = feats[Math.min(i, Math.max(feats.length - 1, 0))] || tag;
-      const parts = splitHighlight(f);
-      const hi = parts.filter(p => p.highlight).map(p => p.text).join('').trim();
-      const rest = parts.filter(p => !p.highlight).map(p => p.text).join('').trim();
-      slides.push({
-        badge: badgeOf(f, lang),
-        showBrand: false,
-        title: parts,
-        subtitle: (rest && hi && f !== tag) ? '' : (feats[(i + 1) % Math.max(feats.length, 1)] && feats[(i + 1) % Math.max(feats.length, 1)] !== f ? '' : ''),
-        features: null
-      });
+    }];
+    const usedTitles = new Set([titleKey(introH.title)]);
+    const usedBadges = new Set();
+    const add = s => {
+      const k = titleKey(s.title);
+      if (!k || usedTitles.has(k)) return false;
+      if (s.badge && usedBadges.has(s.badge)) return false;
+      usedTitles.add(k); if (s.badge) usedBadges.add(s.badge);
+      slides.push(s); return true;
+    };
+    for (const f of feats) {
+      const h = toHeadline(f, lang);
+      add({ badge: badgeOf(f, lang), showBrand: false, title: h.title, subtitle: h.subtitle || f, features: null });
+    }
+    const want = Math.min(8, nShot ? Math.max(nShot, 2) : Math.max(feats.length + 1, 3, 2));
+    for (const sc of [...shots].reverse()) {
+      if (slides.length >= want) break;
+      const kind = screenKind(sc.path || sc.name || '');
+      if (!kind || (kind === 'home' && slides[0] && slides[0].showBrand)) continue;
+      const s = screenSlide(kind, lang);
+      if (s) add(s);
     }
     return slides;
   }
 
-  window.RLGen = { LANGS, CAT, listing, features, shotSlides, dataSafety, dataSafetyCsv, rating, privacyPolicy, deletionPage, supportPage, patches, xcprivacy, REJECTIONS, matchRejection, asoClean, asoIssues, nameOf, tagOf, clip, esc, captionClean };
+  window.RLGen = { LANGS, CAT, listing, features, shotSlides, dataSafety, dataSafetyCsv, rating, privacyPolicy, deletionPage, supportPage, patches, xcprivacy, REJECTIONS, matchRejection, asoClean, asoIssues, nameOf, tagOf, clip, esc, captionClean, toHeadline, badgeOf, screenKind, titleKey, splitHighlight };
 
 })();
